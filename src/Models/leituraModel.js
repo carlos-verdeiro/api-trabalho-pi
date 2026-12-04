@@ -2,7 +2,7 @@ const db = require('../db');
 
 const { SENSORES } = require('../config');
 
-const COLUNAS_LEITURA = `l.id, l.tempo_leitura, l.inserido, ${SENSORES.map((s) => `l.${s}`).join(', ')}`;
+const COLUNAS_LEITURA = `l.id, l.tempo_leitura, l.inserido, l.latitude, l.longitude, ${SENSORES.map((s) => `l.${s}`).join(', ')}`;
 
 // escopo: { tipo: 'todos' }
 //       | { tipo: 'esp', id }   -> leituras de um ESP
@@ -54,13 +54,10 @@ async function ultima(espId) {
   return r.rows[0] || null;
 }
 
-// Mapa de calor: agrupa os ESPs em "localidades" (células de grade, arredondando
-// latitude/longitude em `casasDecimais`) e calcula a média das leituras de cada uma.
-// 1º nível: média por ESP; 2º nível: junta os ESPs da mesma célula ponderando pelo
-// número de leituras (equivale à média de todas as leituras da célula).
-// Cada sensor tem a própria contagem (n_<sensor>) porque leituras antigas podem ter
-// colunas nulas (ex.: antes de existirem pm25/pm10/mq135) e AVG ignora nulos.
-// SENSORES é uma constante do config.js, nunca vem do usuário.
+// Mapa de calor: usa a localização gravada em cada leitura, não a localização
+// atual do ESP. Assim, se o dispositivo mudar de endereço, o histórico permanece
+// no local onde a medição realmente aconteceu. Leituras antigas sem coordenadas
+// ficam fora do mapa, mas continuam nas consultas de histórico.
 async function agregarMapa({ inicio, fim, casasDecimais }) {
   const porEsp = SENSORES
     .map((s) => `AVG(l.${s}) AS ${s}, COUNT(l.${s})::int AS n_${s}`)
@@ -70,27 +67,32 @@ async function agregarMapa({ inicio, fim, casasDecimais }) {
     .join(',\n            ');
 
   const r = await db.query(
-    `WITH por_esp AS (
-       SELECT e.id,
-              e.latitude,
-              e.longitude,
-              COUNT(*)::int          AS total_leituras,
+    `WITH por_esp_localidade AS (
+       SELECT l.esp_id,
+              ROUND(l.latitude::numeric,  $3::int) AS latitude_grade,
+              ROUND(l.longitude::numeric, $3::int) AS longitude_grade,
+              AVG(l.latitude)          AS latitude,
+              AVG(l.longitude)         AS longitude,
+              COUNT(*)::int            AS total_leituras,
               ${porEsp},
-              MAX(l.tempo_leitura)   AS ultima_leitura
+              MAX(l.tempo_leitura)     AS ultima_leitura
          FROM leituras l
-         JOIN esps e ON e.id = l.esp_id
-        WHERE l.tempo_leitura >= $1 AND l.tempo_leitura <= $2
-        GROUP BY e.id
+        WHERE l.tempo_leitura >= $1
+          AND l.tempo_leitura <= $2
+          AND l.latitude IS NOT NULL
+          AND l.longitude IS NOT NULL
+        GROUP BY l.esp_id,
+                 ROUND(l.latitude::numeric,  $3::int),
+                 ROUND(l.longitude::numeric, $3::int)
      )
      SELECT AVG(latitude)                AS latitude,
             AVG(longitude)               AS longitude,
             SUM(total_leituras)::int     AS total_leituras,
-            COUNT(*)::int                AS total_dispositivos,
+            COUNT(DISTINCT esp_id)::int  AS total_dispositivos,
             MAX(ultima_leitura)          AS ultima_leitura,
             ${medias}
-       FROM por_esp
-      GROUP BY ROUND(latitude::numeric,  $3::int),
-               ROUND(longitude::numeric, $3::int)
+       FROM por_esp_localidade
+      GROUP BY latitude_grade, longitude_grade
       ORDER BY 1, 2`,
     [inicio, fim, casasDecimais],
   );

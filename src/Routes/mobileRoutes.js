@@ -9,6 +9,7 @@ const router = Router();
 router.post('/cadastrar', appOpcional, mobileController.cadastrar);
 router.get('/meu', autenticarApp, mobileController.meus);
 router.post('/vincular', autenticarApp, mobileController.vincular);
+router.patch('/:token_esp/localizacao', autenticarApp, mobileController.atualizarLocalizacao);
 router.delete('/:token_esp/desvincular', autenticarApp, mobileController.desvincular);
 
 // Leituras (as rotas fixas vêm antes das que têm :token_esp)

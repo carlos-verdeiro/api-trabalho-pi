@@ -36,9 +36,11 @@ async function registrarLeitura(espId, tempoLeitura, leituras) {
   } = leituras;
   const r = await db.query(
     `WITH nova AS (
-       INSERT INTO leituras (esp_id, tempo_leitura, temperatura, humidade, pm25, pm10, mq135)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING id, tempo_leitura, temperatura, humidade, pm25, pm10, mq135
+       INSERT INTO leituras (esp_id, tempo_leitura, temperatura, humidade, pm25, pm10, mq135, latitude, longitude)
+       SELECT e.id, $2, $3, $4, $5, $6, $7, e.latitude, e.longitude
+         FROM esps e
+        WHERE e.id = $1
+       RETURNING id, tempo_leitura, temperatura, humidade, pm25, pm10, mq135, latitude, longitude
      ), atualiza AS (
        UPDATE esps SET ultimo_envio = NOW() WHERE id = $1
      )

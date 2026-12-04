@@ -69,17 +69,30 @@ const registrar = asyncHandler(async (req, res) => {
   }
 });
 
+// Converte números recebidos como number ou string decimal simples.
+// Alguns firmwares serializam a leitura analógica como texto; aceitar esse
+// formato evita rejeitar toda a amostra por uma diferença de serialização.
+function normalizarNumero(valor) {
+  if (typeof valor === 'number') return Number.isFinite(valor) ? valor : null;
+  if (typeof valor === 'string') {
+    const texto = valor.trim();
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(texto)) return null;
+    const numero = Number(texto);
+    return Number.isFinite(numero) ? numero : null;
+  }
+  return null;
+}
+
 // POST /esp32/leitura   (req.esp vem do middleware autenticarEsp)
 const enviarLeitura = asyncHandler(async (req, res) => {
   const { token_esp: tokenCorpo, tempo_leitura: tempoCorpo, leituras } = req.body || {};
 
-  // O header é quem autentica; se o corpo trouxer token_esp, tem que ser o mesmo
+  // O header é quem autentica; se o corpo trouxer token_esp, tem que ser o mesmo.
   if (tokenCorpo !== undefined && tokenCorpo !== req.esp.token_esp) {
     throw new ErroApi(401, 'INVALID_TOKEN', 'Token de dispositivo inválido');
   }
 
   const detalhes = [];
-
   const tempo = parseIso(tempoCorpo);
   if (!tempo) {
     detalhes.push('tempo_leitura é obrigatório e deve estar no formato ISO 8601');
@@ -87,27 +100,68 @@ const enviarLeitura = asyncHandler(async (req, res) => {
     detalhes.push('tempo_leitura não pode estar no futuro');
   }
 
-  if (leituras === null || typeof leituras !== 'object' || Array.isArray(leituras)
-      || Object.keys(leituras).length === 0) {
-    detalhes.push('leituras é obrigatório e não pode ser vazio');
+  const leiturasNormalizadas = {};
+  if (leituras === null || typeof leituras !== 'object' || Array.isArray(leituras)) {
+    detalhes.push('leituras deve ser um objeto JSON');
   } else {
     Object.keys(leituras).forEach((chave) => {
       if (!SENSORES.includes(chave)) detalhes.push(`sensor desconhecido: ${chave}`);
     });
+
     SENSORES.forEach((sensor) => {
+      const valorRecebido = leituras[sensor];
+
+      // O MQ-135 pode estar em aquecimento, desconectado ou sem leitura válida.
+      // A coluna é nullable e a ausência desse sensor não deve descartar os
+      // dados válidos de temperatura, umidade e material particulado.
+      if (sensor === 'mq135' && (valorRecebido === undefined || valorRecebido === null || valorRecebido === '')) {
+        leiturasNormalizadas[sensor] = null;
+        return;
+      }
+
+      const valor = normalizarNumero(valorRecebido);
       const [min, max] = LIMITES_SENSOR[sensor];
-      const valor = leituras[sensor];
-      if (!ehNumero(valor) || valor < min || valor > max) {
-        detalhes.push(`leituras.${sensor} deve ser um número entre ${min} e ${max}`);
+      if (valor === null || valor < min || valor > max) {
+        detalhes.push(`leituras.${sensor} deve ser um número entre ${min} e ${max}${sensor === 'mq135' ? ' ou null' : ''}`);
+      } else {
+        leiturasNormalizadas[sensor] = valor;
       }
     });
   }
 
   if (detalhes.length) {
-    throw new ErroApi(400, 'VALIDATION_ERROR', 'Dados inválidos ou leituras vazio', detalhes);
+    // Não registrar Authorization/token_esp. O log contém somente o ID interno,
+    // valores ambientais e os motivos da rejeição para facilitar o diagnóstico.
+    console.warn('[ESP32] Leitura rejeitada', {
+      esp_id: req.esp.id,
+      rota: req.originalUrl,
+      mq135_recebido: leituras && Object.prototype.hasOwnProperty.call(leituras, 'mq135')
+        ? leituras.mq135 : '(ausente)',
+      tipo_mq135: leituras && Object.prototype.hasOwnProperty.call(leituras, 'mq135')
+        ? typeof leituras.mq135 : 'undefined',
+      detalhes,
+    });
+    throw new ErroApi(400, 'VALIDATION_ERROR', 'Dados inválidos ou leituras ausentes', detalhes);
   }
 
-  const leitura = await espModel.registrarLeitura(req.esp.id, tempo, leituras);
+  let leitura;
+  try {
+    leitura = await espModel.registrarLeitura(req.esp.id, tempo, leiturasNormalizadas);
+  } catch (err) {
+    console.error('[ESP32] Falha ao persistir leitura', {
+      esp_id: req.esp.id,
+      mensagem: err.message,
+      codigo: err.code,
+      detalhe: err.detail,
+    });
+    throw err;
+  }
+
+  console.info('[ESP32] Leitura registrada', {
+    esp_id: req.esp.id,
+    id_leitura: leitura.id,
+    mq135: leiturasNormalizadas.mq135,
+  });
 
   res.status(201).json({
     sucesso: true,
@@ -116,6 +170,8 @@ const enviarLeitura = asyncHandler(async (req, res) => {
       id_leitura: leitura.id,
       token_esp: req.esp.token_esp,
       tempo_leitura: iso(leitura.tempo_leitura),
+      latitude: leitura.latitude === null ? null : Number(leitura.latitude),
+      longitude: leitura.longitude === null ? null : Number(leitura.longitude),
       leituras: Object.fromEntries(SENSORES.map((sensor) => [sensor, leitura[sensor]])),
     },
   });

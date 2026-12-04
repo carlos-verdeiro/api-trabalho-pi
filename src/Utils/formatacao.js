@@ -25,6 +25,8 @@ function formatarLeitura(linha, tipos) {
     id_leitura: linha.id,
     tempo_leitura: iso(linha.tempo_leitura),
     inserido: iso(linha.inserido),
+    latitude: linha.latitude === undefined || linha.latitude === null ? null : Number(linha.latitude),
+    longitude: linha.longitude === undefined || linha.longitude === null ? null : Number(linha.longitude),
     informacoes,
   };
 }

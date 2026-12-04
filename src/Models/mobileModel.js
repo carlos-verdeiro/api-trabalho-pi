@@ -29,7 +29,7 @@ async function listarEsps(appId) {
 // Retorna o ESP somente se estiver vinculado ao app (senão null)
 async function buscarEspDoApp(appId, tokenEsp) {
   const r = await db.query(
-    `SELECT e.id, e.token_esp, e.nome
+    `SELECT e.id, e.token_esp, e.nome, e.latitude, e.longitude
        FROM esps e
        JOIN vinculos v ON v.esp_id = e.id
       WHERE v.app_id = $1 AND e.token_esp = $2`,
@@ -38,7 +38,19 @@ async function buscarEspDoApp(appId, tokenEsp) {
   return r.rows[0] || null;
 }
 
-// Vincular é idempotente: vincular de novo o mesmo ESP não gera erro
+// Atualiza a posição atual do ESP; as leituras futuras copiarão essas coordenadas.
+async function atualizarLocalizacao(espId, latitude, longitude) {
+  const r = await db.query(
+    `UPDATE esps
+        SET latitude = $2, longitude = $3
+      WHERE id = $1
+      RETURNING id, token_esp, nome, latitude, longitude`,
+    [espId, latitude, longitude],
+  );
+  return r.rows[0] || null;
+}
+
+// Vincular é idempotente: vincular de novo o mesmo ESP não gera erro.
 async function vincular(appId, espId) {
   await db.query(
     `INSERT INTO vinculos (app_id, esp_id) VALUES ($1, $2)
@@ -59,5 +71,5 @@ async function desvincular(appId, tokenEsp) {
 }
 
 module.exports = {
-  criarApp, buscarAppPorToken, listarEsps, buscarEspDoApp, vincular, desvincular,
+  criarApp, buscarAppPorToken, listarEsps, buscarEspDoApp, atualizarLocalizacao, vincular, desvincular,
 };

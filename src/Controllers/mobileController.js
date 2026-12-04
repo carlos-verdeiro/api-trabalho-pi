@@ -55,11 +55,56 @@ const vincular = asyncHandler(async (req, res) => {
     throw new ErroApi(400, 'VALIDATION_ERROR', 'Campos obrigatórios ausentes ou inválidos', ['codigo_auth é obrigatório']);
   }
 
-  const esp = await espModel.buscarPorCodigo(codigo.trim());
+  const esp = await espModel.buscarPorCodigo(codigo.trim().toUpperCase());
   if (!esp) throw new ErroApi(404, 'DEVICE_NOT_FOUND', 'Dispositivo não encontrado');
 
   await mobileModel.vincular(req.mobile.id, esp.id);
-  res.json({ sucesso: true, mensagem: 'Dispositivo vinculado com sucesso' });
+  res.json({
+    sucesso: true,
+    mensagem: 'Dispositivo vinculado com sucesso',
+    dados: {
+      token_esp: esp.token_esp,
+      nome: esp.nome,
+      latitude: Number(esp.latitude),
+      longitude: Number(esp.longitude),
+    },
+  });
+});
+
+// PATCH /mobile/:token_esp/localizacao
+// Atualiza a localização atual do dispositivo; leituras anteriores preservam suas coordenadas.
+const atualizarLocalizacao = asyncHandler(async (req, res) => {
+  const { latitude, longitude } = req.body || {};
+  const detalhes = [];
+
+  if (typeof latitude !== 'number' || !Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+    detalhes.push('latitude deve ser um número entre -90 e 90');
+  }
+  if (typeof longitude !== 'number' || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    detalhes.push('longitude deve ser um número entre -180 e 180');
+  }
+  if (detalhes.length) {
+    throw new ErroApi(400, 'VALIDATION_ERROR', 'Coordenadas inválidas', detalhes);
+  }
+
+  const esp = await mobileModel.buscarEspDoApp(req.mobile.id, req.params.token_esp);
+  if (!esp) {
+    throw new ErroApi(404, 'DEVICE_NOT_FOUND', 'Dispositivo não encontrado ou não vinculado a este aplicativo');
+  }
+
+  const atualizado = await mobileModel.atualizarLocalizacao(esp.id, latitude, longitude);
+  if (!atualizado) throw new ErroApi(404, 'DEVICE_NOT_FOUND', 'Dispositivo não encontrado');
+
+  res.json({
+    sucesso: true,
+    mensagem: 'Localização do dispositivo atualizada com sucesso',
+    dados: {
+      token_esp: atualizado.token_esp,
+      nome: atualizado.nome,
+      latitude: Number(atualizado.latitude),
+      longitude: Number(atualizado.longitude),
+    },
+  });
 });
 
 // DELETE /mobile/:token_esp/desvincular
@@ -70,4 +115,4 @@ const desvincular = asyncHandler(async (req, res) => {
   res.json({ sucesso: true, mensagem: 'Dispositivo desvinculado com sucesso' });
 });
 
-module.exports = { cadastrar, meus, vincular, desvincular };
+module.exports = { cadastrar, meus, vincular, atualizarLocalizacao, desvincular };

@@ -43,14 +43,21 @@ CREATE TABLE IF NOT EXISTS leituras (
   pm25          DOUBLE PRECISION,
   pm10          DOUBLE PRECISION,
   mq135         DOUBLE PRECISION,
+  latitude      DOUBLE PRECISION,
+  longitude     DOUBLE PRECISION,
   inserido      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Bancos criados antes dos sensores de ar: adiciona as colunas novas.
--- (nulas nas leituras antigas; a API exige os 5 campos nas leituras novas)
+-- (nulas nas leituras antigas; o MQ-135 também pode ficar NULL quando a leitura não estiver disponível)
 ALTER TABLE leituras ADD COLUMN IF NOT EXISTS pm25  DOUBLE PRECISION;
 ALTER TABLE leituras ADD COLUMN IF NOT EXISTS pm10  DOUBLE PRECISION;
 ALTER TABLE leituras ADD COLUMN IF NOT EXISTS mq135 DOUBLE PRECISION;
+-- Snapshot da localização do ESP no instante em que cada leitura foi coletada.
+-- Leituras antigas permanecem NULL, pois não é possível inferir com segurança
+-- onde o dispositivo estava quando foram registradas.
+ALTER TABLE leituras ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+ALTER TABLE leituras ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
 
 CREATE INDEX IF NOT EXISTS idx_leituras_esp_tempo ON leituras (esp_id, tempo_leitura DESC);
 CREATE INDEX IF NOT EXISTS idx_leituras_tempo     ON leituras (tempo_leitura);
